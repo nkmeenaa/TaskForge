@@ -1,8 +1,8 @@
 # TaskForge
 
-TaskForge is a Django application for creating and processing asynchronous jobs.
-It uses Celery with Redis for background execution and Django models for durable
-job, attempt, and log state.
+TaskForge is a Django and React application for creating and monitoring
+asynchronous jobs. It uses Celery with Redis for background execution and Django
+models for durable job, attempt, and log state.
 
 ## Current Architecture
 
@@ -31,36 +31,42 @@ The main components are:
   functionality.
 - **Jobs app:** `apps/jobs/` owns job creation, idempotency, retries, execution,
   and structured logging.
+- **Frontend:** `frontend/` contains the Vite/React dashboard for authentication
+  and job management.
 - **Database:** the local settings use SQLite at `db.sqlite3`.
 - **Task queue:** Redis is configured as both the Celery broker and result backend.
 - **HTTP interface:** Django Admin is mounted at `/admin/`. Django REST Framework
-  provides the authenticated job API under `/api/jobs/`.
+  provides token-authenticated account and job APIs under `/api/auth/` and
+  `/api/jobs/`.
 
 ## Workflow Implemented So Far
 
-1. An authenticated API user submits a job through `POST /api/jobs/`.
-2. The view validates the job type, JSON payload, priority, retry limit,
+1. A user registers or signs in through the frontend or the account API. The API
+   returns a token used for subsequent authenticated requests.
+2. The user submits a job through the dashboard or `POST /api/jobs/`.
+3. The view validates the job type, JSON payload, priority, retry limit,
    idempotency key, and optional scheduled time.
-3. `create_and_enqueue_job` returns an existing job unchanged when the user
+4. `create_and_enqueue_job` returns an existing job unchanged when the user
    reuses an idempotency key. For a new submission, it creates the job and a
    `Job created` log inside one database transaction.
-4. After the transaction commits, the service dispatches an ETA task to Celery
+5. After the transaction commits, the service dispatches an ETA task to Celery
    when `scheduled_for` is in the future. Otherwise, the task is queued
    immediately with the configured job priority.
-5. A Celery worker atomically claims a pending job and creates the next
+6. A Celery worker atomically claims a pending job and creates the next
    `JobAttempt`. Duplicate delivery is ignored when another worker has already
    claimed, completed, or cancelled the job.
-6. The worker selects a handler by `job_type`: send email, generate PDF, process
+7. The worker selects a handler by `job_type`: send email, generate PDF, process
    CSV, or generate thumbnail. Progress and errors are stored as `JobLog`
    records associated with the attempt.
-7. A successful handler marks the attempt and job as succeeded and stores the
+8. A successful handler marks the attempt and job as succeeded and stores the
    JSON result.
-8. A missing or invalid handler fails permanently. Unexpected or transient
+9. A missing or invalid handler fails permanently. Unexpected or transient
    failures can retry automatically up to `max_retries`, with exponential
    backoff capped at 60 seconds. The job moves back to `PENDING` between retries.
-9. The API can list and retrieve the user's jobs, filter lists by status or job
-   type, cancel a pending job, or manually retry a failed job. Job detail
-   responses include execution attempts and structured logs.
+10. The API and dashboard can list and retrieve the user's jobs, filter lists by
+   status or job type, cancel a pending job, or manually retry a failed job. Job detail
+   responses include execution attempts and structured logs. The dashboard
+   displays scheduled times in the browser's local timezone.
 
 The lifecycle is:
 
@@ -75,7 +81,7 @@ PENDING -> CANCELLED
 FAILED  -> PENDING -> RUNNING (manual retry)
 ```
 
-Job operations available through the HTTP API are:
+Available HTTP API endpoints:
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -84,6 +90,21 @@ Job operations available through the HTTP API are:
 | `GET` | `/api/jobs/{id}/` | Retrieve a job with attempts and logs |
 | `POST` | `/api/jobs/{id}/cancel/` | Cancel a pending job |
 | `POST` | `/api/jobs/{id}/retry/` | Manually retry a failed job |
+| `POST` | `/api/auth/register/` | Register and receive an auth token |
+| `POST` | `/api/auth/login/` | Sign in and receive an auth token |
+| `POST` | `/api/auth/logout/` | Revoke the current user's token |
+| `GET` | `/api/auth/me/` | Retrieve the authenticated user's profile |
+
+## Frontend Dashboard
+
+The React dashboard supports registration and sign-in, job submission, status and
+type filtering, job details, cancellation, and retrying failed jobs. The optional
+**Schedule For** field uses the browser's local date and time, rejects past
+times, and sends the selected time to the API in UTC. Scheduled times are shown
+in the job list and job inspector.
+
+The Vite development server runs on `http://localhost:5173`. Django's CORS
+configuration allows this origin to call the API on port `8000`.
 
 ## Jobs Data Model
 
@@ -131,8 +152,9 @@ the handler for its job type, and stores the outcome. Transient failures use bou
 retries with exponential backoff; non-retryable errors fail immediately.
 
 Celery uses JSON serialization, late acknowledgments, worker-lost rejection, UTC,
-and one task per worker prefetch. A scheduled-job sweep task is implemented, but no
-periodic Celery Beat schedule is configured yet.
+and one task per worker prefetch. API-created future jobs are sent to Celery with
+an ETA. Celery Beat also runs the scheduled-job sweep every 15 seconds to dispatch
+pending jobs that have not yet been enqueued.
 
 ## Project Layout
 
@@ -149,57 +171,92 @@ TaskForge/
 │   ├── urls.py         # Django URL routing
 │   ├── asgi.py         # ASGI entry point
 │   └── wsgi.py         # WSGI entry point
+├── frontend/           # Vite/React dashboard
+├── Dockerfile          # Django/Celery image
+├── docker-compose.yml  # Redis, web, worker, and Beat services
+├── requirements.txt    # Python dependencies
 ├── db.sqlite3          # Local development database
-├── .env.example        # Example environment variables
 └── manage.py
 ```
 
 ## Local Configuration
 
-Copy the environment example and update secrets and service URLs as needed:
+Create a `.env` file with your local settings, then load it in each backend
+terminal before starting Django or Celery:
+
+```dotenv
+DJANGO_SETTINGS_MODULE=config.settings.local
+DJANGO_SECRET_KEY=replace-with-a-local-secret
+DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1
+CELERY_BROKER_URL=redis://localhost:6379/0
+CELERY_RESULT_BACKEND=redis://localhost:6379/1
+```
+
+Load the variables in a terminal with:
 
 ```bash
-cp .env.example .env
 set -a
 source .env
 set +a
 ```
 
-The local settings read:
-
-- `DJANGO_SETTINGS_MODULE=config.settings.local`
-- `DJANGO_SECRET_KEY`
-- `DJANGO_ALLOWED_HOSTS`
-- `CELERY_BROKER_URL`
-- `CELERY_RESULT_BACKEND`
-
-Although `DATABASE_URL` is present in `.env.example`, local settings currently
-use SQLite directly rather than parsing that variable.
+Local settings use SQLite directly; `DATABASE_URL` is not currently used.
 
 ## Running the Project
 
 ```bash
+python -m venv .venv
 source .venv/bin/activate
-python manage.py migrate
+pip install -r requirements.txt
 ```
 
-The job API is mounted at `/api/jobs/`. Run Redis and the application processes
-in separate terminals. Redis must be available before starting the worker or
-enqueueing jobs:
+In the project root, run Redis in one terminal:
 
 ```bash
 redis-server
 ```
 
+In another terminal, load `.env`, activate the virtual environment, migrate the
+database, and start Django:
+
 ```bash
-# Terminal 2: Django application
+set -a && source .env && set +a
 source .venv/bin/activate
+python manage.py migrate
 python manage.py runserver
 ```
 
+Start the Celery worker and Beat in separate terminals. Load `.env` and activate
+the virtual environment in each:
+
 ```bash
-# Terminal 3: Celery worker
+set -a && source .env && set +a
 source .venv/bin/activate
 celery -A config worker -l info
 ```
+
+```bash
+set -a && source .env && set +a
+source .venv/bin/activate
+celery -A config beat -l info -S django
+```
+
+Run the frontend in another terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173` to use the dashboard.
+
+Alternatively, start the backend, Redis, worker, and Beat with Docker Compose:
+
+```bash
+docker compose up --build
+```
+
+Docker Compose requires Docker Desktop to be running and a `.env` file in the
+project root. Run the Vite frontend separately with `npm run dev` from `frontend/`.
 
