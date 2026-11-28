@@ -11,7 +11,9 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     # Third-party
     "rest_framework",
+    "rest_framework.authtoken",
     "django_celery_beat",
+    "corsheaders",
     # Local apps
     "apps.accounts.apps.AccountsConfig",
     "apps.jobs.apps.JobsConfig",
@@ -30,6 +32,7 @@ REST_FRAMEWORK = {
 }
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -61,3 +64,19 @@ CELERY_TIMEZONE = "UTC"
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+
+CELERY_BEAT_SCHEDULE = {
+    "sweep-due-scheduled-jobs": {
+        "task": "apps.jobs.tasks.sweep_due_scheduled_jobs",
+        "schedule": 15.0,
+    },
+}
+
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+
+STATIC_URL = "static/"
+ROOT_URLCONF = "config.urls"

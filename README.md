@@ -34,8 +34,56 @@ The main components are:
 - **Database:** the local settings use SQLite at `db.sqlite3`.
 - **Task queue:** Redis is configured as both the Celery broker and result backend.
 - **HTTP interface:** Django Admin is mounted at `/admin/`. Django REST Framework
-  defaults are configured, but job API routes are not currently mounted in the
-  root URL configuration.
+  provides the authenticated job API under `/api/jobs/`.
+
+## Workflow Implemented So Far
+
+1. An authenticated API user submits a job through `POST /api/jobs/`.
+2. The view validates the job type, JSON payload, priority, retry limit,
+   idempotency key, and optional scheduled time.
+3. `create_and_enqueue_job` returns an existing job unchanged when the user
+   reuses an idempotency key. For a new submission, it creates the job and a
+   `Job created` log inside one database transaction.
+4. After the transaction commits, the service dispatches an ETA task to Celery
+   when `scheduled_for` is in the future. Otherwise, the task is queued
+   immediately with the configured job priority.
+5. A Celery worker atomically claims a pending job and creates the next
+   `JobAttempt`. Duplicate delivery is ignored when another worker has already
+   claimed, completed, or cancelled the job.
+6. The worker selects a handler by `job_type`: send email, generate PDF, process
+   CSV, or generate thumbnail. Progress and errors are stored as `JobLog`
+   records associated with the attempt.
+7. A successful handler marks the attempt and job as succeeded and stores the
+   JSON result.
+8. A missing or invalid handler fails permanently. Unexpected or transient
+   failures can retry automatically up to `max_retries`, with exponential
+   backoff capped at 60 seconds. The job moves back to `PENDING` between retries.
+9. The API can list and retrieve the user's jobs, filter lists by status or job
+   type, cancel a pending job, or manually retry a failed job. Job detail
+   responses include execution attempts and structured logs.
+
+The lifecycle is:
+
+```text
+PENDING -> RUNNING -> SUCCEEDED
+             |
+             +-> PENDING (automatic retry)
+             |
+             +-> FAILED
+
+PENDING -> CANCELLED
+FAILED  -> PENDING -> RUNNING (manual retry)
+```
+
+Job operations available through the HTTP API are:
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/jobs/` | List the authenticated user's jobs |
+| `POST` | `/api/jobs/` | Create and enqueue a job |
+| `GET` | `/api/jobs/{id}/` | Retrieve a job with attempts and logs |
+| `POST` | `/api/jobs/{id}/cancel/` | Cancel a pending job |
+| `POST` | `/api/jobs/{id}/retry/` | Manually retry a failed job |
 
 ## Jobs Data Model
 
@@ -135,10 +183,9 @@ source .venv/bin/activate
 python manage.py migrate
 ```
 
-The job service is implemented, but no job API route currently exposes it; the
-root URL configuration only mounts Django Admin. Run Redis and the application
-processes in separate terminals. Redis must be available before starting the
-worker or enqueueing jobs:
+The job API is mounted at `/api/jobs/`. Run Redis and the application processes
+in separate terminals. Redis must be available before starting the worker or
+enqueueing jobs:
 
 ```bash
 redis-server
