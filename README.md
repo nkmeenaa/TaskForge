@@ -302,3 +302,21 @@ Docker Desktop to access the project directory:
 Moving the project to a directory Docker Desktop can access, such as
 `~/Projects/TaskForge`, is another option.
 
+
+## Job Execution Flow
+
+```mermaid
+flowchart TD
+    A["You click Enqueue Job"] --> B["React sends POST request"]
+    B --> C["Django validates request"]
+    C --> D["Service creates Job + JobLog"]
+    D --> E["Database transaction commits"]
+    E --> F["on_commit dispatches task"]
+    F --> G["Redis stores task message"]
+    G --> H["Celery worker consumes task"]
+    H --> I["Job is claimed"]
+    I --> J["JobAttempt is created"]
+    J --> K["send_email handler executes"]
+    K --> L["Result and status saved"]
+    L --> M["Dashboard fetches updated data"]
+```
