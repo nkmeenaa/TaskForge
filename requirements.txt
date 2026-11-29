@@ -9,8 +9,8 @@ click-repl==0.4.1
 coverage==7.17.5
 cron-descriptor==1.4.5
 Django==6.0.10
-django-cors-headers==4.9.0
 django-celery-beat==2.9.0
+django-cors-headers==4.9.0
 django-environ==0.14.0
 django-timezone-field==7.2.2
 djangorestframework==3.18.3
