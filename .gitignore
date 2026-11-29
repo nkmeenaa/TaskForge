@@ -181,22 +181,31 @@ cython_debug/
 .cursorindexingignore
 
 
-
 # Python / Django
 __pycache__/
 *.py[cod]
+*$py.class
 .venv/
 venv/
+env/
 .pytest_cache/
 .coverage
 htmlcov/
 db.sqlite3
+db.sqlite3-journal
 celerybeat-schedule*
 
-# Environment
+# Environment & Secrets
 .env
+.env.*
+!.env.example
 
-# Frontend
+# Frontend (Vite + React)
 frontend/node_modules/
 frontend/dist/
+frontend/.vite/
+
+# macOS / Editors
 .DS_Store
+.vscode/
+.idea/

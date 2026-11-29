@@ -1,4 +1,30 @@
-# TaskForge
+# TaskForge — Distributed Job Queue & Worker Orchestration Platform
+
+**TaskForge** is a distributed background job processing and scheduling system built with **Django**, **Django REST Framework**, **Celery**, **Redis**, and **React**. It enforces durable job lifecycles, idempotent submissions, row-level concurrency locking, exponential-backoff retries, periodic beat scheduling, and real-time execution observability.
+
+---
+
+## Architecture
+
+```text
+React Monitoring Dashboard (Vite + React)
+                 │  HTTP + Token Auth
+                 ▼
+       Django REST API (:8000)  ────────►  Relational DB (Job, JobAttempt, JobLog)
+                 │                                          ▲
+                 │  transaction.on_commit()                 │ select_for_update()
+                 ▼                                          │
+          Redis Broker (:6379)  ◄───────  Celery Beat   ────┘
+                 │                      (sweep_due_scheduled_jobs)
+                 ▼
+          Celery Workers        ────────►  Task Handlers:
+                                             • send_email
+                                             • generate_pdf
+                                             • process_csv
+                                             • generate_thumbnail
+```
+
+## TaskForge
 
 TaskForge is a Django and React application for creating and monitoring
 asynchronous jobs. It uses Celery with Redis for background execution and Django
@@ -259,4 +285,20 @@ docker compose up --build
 
 Docker Compose requires Docker Desktop to be running and a `.env` file in the
 project root. Run the Vite frontend separately with `npm run dev` from `frontend/`.
+
+### Docker Desktop file access on macOS
+
+The Compose services bind-mount the project directory into their containers. If
+startup fails with an error creating a mount under `/host_mnt/Users/...`, allow
+Docker Desktop to access the project directory:
+
+1. In Docker Desktop, open **Settings → Resources → File Sharing**.
+2. Add the project directory (or its parent directory), then select **Apply &
+   Restart**.
+3. If macOS still denies access, allow Docker Desktop to access the Desktop
+   folder in **System Settings → Privacy & Security → Files & Folders**.
+4. Retry `docker compose up --build` from the project root.
+
+Moving the project to a directory Docker Desktop can access, such as
+`~/Projects/TaskForge`, is another option.
 
